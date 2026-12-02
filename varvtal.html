@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Impeller varvtal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: verkstadsinstrument, sakligt och tydligt
+   IDEA: tvåkanalig varvräknare på en aluminiumpanel
+   PICTURE: stor siffra för fläkten närmast mic, mindre för den andra; analyskurva rpm över tid med noll-linje
+   COLOUR and TYPE: aluminium, svart; röd = fläkt nära mic, blå = andra fläkten; Geist
+   LAYOUT: tre flikar – Aktuellt, Analys, Inställningar */
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--ink:light-dark(#111214,#eceef0);--mut:light-dark(#5d6168,#9aa0a8);--pan:light-dark(#f7f7f8,#1d1f23);--line:light-dark(#c9cbcf,#33363c);--red:light-dark(#d01f1f,#ff5a52);--blue:light-dark(#1d5bd8,#5b9bff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,system-ui,sans-serif;overflow-x:clip}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px max(4vw,12px);border-bottom:1px solid var(--line)}
+h1{font-size:17px;margin:0;font-weight:700}
+nav{display:flex;gap:3px;background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:3px}
+nav button{min-height:40px;padding:0 12px;border:0;border-radius:9px;background:none;color:var(--mut);font:500 15px Geist,sans-serif}
+nav button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+main{max-width:900px;margin:0 auto;padding:clamp(14px,3vw,32px) max(4vw,12px) 40px}
+.panel{background:var(--pan);border:1px solid var(--line);border-radius:18px;padding:16px}
+.stat{display:inline-block;padding:6px 14px;border-radius:99px;font-weight:700;font-size:15px;border:2px solid var(--line);color:var(--mut)}
+.stat.ok{border-color:var(--ink);color:var(--ink)}
+.stat.bad{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.lab{display:flex;align-items:center;gap:8px;color:var(--mut);font-size:15px;margin-top:14px}
+.dot{width:12px;height:12px;border-radius:6px;flex:none}
+.big{font-size:clamp(78px,24vw,180px);font-weight:700;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:var(--red)}
+.mid{font-size:clamp(44px,12vw,92px);font-weight:700;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--blue)}
+.u{font-size:.28em;font-weight:500;color:var(--mut);letter-spacing:0;margin-left:.2em}
+.mid .u{font-size:.38em}
+.btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0 6px}
+.b{display:flex;align-items:center;justify-content:center;min-height:54px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--pan);color:var(--ink);font:500 16px Geist,sans-serif;cursor:pointer;text-align:center}
+.b.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.b:focus-visible,label.b:focus-within,nav button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.hid{position:absolute;opacity:0;width:1px;height:1px}
+.msg{min-height:24px;color:var(--mut);font-size:15px;margin:6px 2px 12px}
+h2{font-size:15px;font-weight:500;margin:16px 2px 6px}
+.fig{position:relative;height:300px;background:var(--pan);border:1px solid var(--line);border-radius:14px;overflow:hidden;touch-action:none}
+.fig.s{height:160px}
+.scroll{overflow-x:auto}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.read{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px;font-variant-numeric:tabular-nums;text-align:center}
+.read div{background:var(--pan);border:1px solid var(--line);border-radius:10px;padding:8px 4px}
+.read small{display:block;color:var(--mut);font-size:13px}
+.read b{font-size:20px;font-weight:700}
+.cap{font-size:13px;color:var(--mut);margin:6px 2px 0}
+.sum{margin-top:14px;background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.sum p{margin:6px 0}
+.sum table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums;margin:6px 0 12px}
+.sum th{text-align:left;font-weight:500;color:var(--mut);border-bottom:1px solid var(--line);padding:6px 4px}
+.sum td{border-bottom:1px solid var(--line);padding:8px 4px;white-space:nowrap}
+.sum tr[data-t]{cursor:pointer}
+form{display:grid;gap:16px;max-width:560px}
+label.f{display:grid;gap:6px;font-weight:500}
+label.f small,.note{font-weight:400;color:var(--mut);font-size:14px}
+input[type=number],select{font:16px Geist,sans-serif;min-height:48px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--pan);color:var(--ink);width:100%}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+label.c{display:flex;gap:12px;align-items:flex-start;font-weight:500}
+label.c input{width:24px;height:24px;margin-top:1px;accent-color:var(--ink);flex:none}
+.box{background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>Varvtal, två fläktar</h1>
+  <nav role="tablist">
+    <button role="tab" data-p="now" aria-selected="true">Aktuellt</button>
+    <button role="tab" data-p="ana" aria-selected="false">Analys</button>
+    <button role="tab" data-p="set" aria-selected="false">Inställningar</button>
+  </nav>
+</header>
+<main>
+<section id="p-now">
+  <div class="panel">
+    <div class="stat" id="nStat">Ingen mätning</div>
+    <div class="lab"><span class="dot" style="background:var(--red)"></span>Närmast mikrofonen</div>
+    <div class="big" id="nNear">–<span class="u">rpm</span></div>
+    <div class="lab"><span class="dot" style="background:var(--blue)"></span>Andra fläkten</div>
+    <div class="mid" id="nFar">–<span class="u">rpm</span></div>
+  </div>
+  <div class="btns">
+    <button class="b pri" id="live" type="button">Starta live</button>
+    <label class="b" for="f1">Spela in kort klipp</label>
+    <input class="hid" id="f1" type="file" accept="audio/*" capture>
+  </div>
+  <div class="msg" id="nMsg" role="status">Live kräver mikrofonen. Om den är blockerad, spela in ett klipp på 3–5 s – då visas varvtalen i slutet av klippet.</div>
+</section>
+
+<section id="p-ana" hidden>
+  <label class="b pri" for="f2">Spela in / välj ljudfil</label>
+  <input class="hid" id="f2" type="file" accept="audio/*" capture>
+  <div class="msg" id="aMsg" role="status">Starta inspelningen några sekunder före startförsöket. Tryck eller dra i kurvan för att läsa av.</div>
+  <div class="fig" id="tlw"><canvas id="tl"></canvas></div>
+  <p class="cap"><span class="dot" style="background:var(--red);display:inline-block;width:10px;height:10px"></span> närmast mic &nbsp; <span class="dot" style="background:var(--blue);display:inline-block;width:10px;height:10px"></span> andra fläkten &nbsp;·&nbsp; under noll = baklänges &nbsp;·&nbsp; skuggat = avvikelse ≥ min-tiden · streck = startförsök (✓ lyckat, prickat = förväntat men syns ej)</p>
+  <div class="read">
+    <div><small>Tid</small><b id="rT">–</b></div>
+    <div><small>Nära mic</small><b id="rA" style="color:var(--red)">–</b></div>
+    <div><small>Andra</small><b id="rB" style="color:var(--blue)">–</b></div>
+  </div>
+  <h2>Spektrum vid vald tid</h2>
+  <div class="fig s"><canvas id="spec"></canvas></div>
+  <div class="sum scroll" id="sum" hidden></div>
+</section>
+
+<section id="p-set" hidden>
+  <form id="frm">
+    <label class="f">Antal skovlar (Z)<input type="number" id="z" min="1" max="64" step="1" inputmode="numeric"></label>
+    <label class="f">Överton
+      <select id="harm"><option value="1">1 – skovelpassageton (normalt)</option><option value="2">2 – andra övertonen</option><option value="3">3 – tredje övertonen</option></select>
+    </label>
+    <div class="row">
+      <label class="f">Min varvtal<input type="number" id="rmin" min="10" step="10" inputmode="numeric"></label>
+      <label class="f">Max varvtal<input type="number" id="rmax" min="50" step="10" inputmode="numeric"></label>
+    </div>
+    <label class="f">Tolerans för ”lika varv”, %<input type="number" id="tol" min="0.1" max="50" step="0.1" inputmode="decimal">
+      <small>Skiljer fläktarna mer än så räknas den långsammare som baklänges.</small></label>
+    <label class="f">Minsta tid för baklänges, s<input type="number" id="tmin" min="0.5" max="30" step="0.5" inputmode="decimal"></label>
+    <label class="f">Nollgenomgång under, rpm<input type="number" id="zthr" min="0" step="50" inputmode="numeric">
+      <small>Faller den långsamma fläkten under detta (eller tappas) räknas den ha passerat noll. Efter det ritas den som positiv (framlänges).</small></label>
+    <div class="row">
+      <label class="f">Analysfönster, s<input type="number" id="win" min="0.5" max="5" step="0.25" inputmode="decimal"></label>
+      <label class="f">Steg, s<input type="number" id="step" min="0.1" max="2" step="0.05" inputmode="decimal"></label>
+    </div>
+    <h2>Startförsök (dippar i bakåtvarvet)</h2>
+    <div class="row">
+      <label class="f">Dipp minst, %<input type="number" id="dipPct" min="0.5" max="50" step="0.5" inputmode="decimal"></label>
+      <label class="f">Dipp minst, rpm<input type="number" id="dipMin" min="5" step="5" inputmode="numeric"></label>
+    </div>
+    <div class="row">
+      <label class="f">Period mellan försök, s<input type="number" id="per" min="5" step="1" inputmode="numeric"></label>
+      <label class="f">Initieringstid, s<input type="number" id="init" min="1" step="1" inputmode="numeric"></label>
+    </div>
+    <label class="f">Max antal försök<input type="number" id="maxAtt" min="1" max="50" step="1" inputmode="numeric">
+      <small>Period = initiering + väntetid (8 + 60 s). Efter sista försöket ger motorn upp.</small></label>
+    <h2>Detektering</h2>
+    <label class="f">Minsta topphöjd, dB<input type="number" id="thr" min="3" max="40" step="1" inputmode="numeric"></label>
+    <label class="c"><input type="checkbox" id="hum"><span>Ignorera nätbrum<br><small class="note">Hoppar över ±1,5 Hz kring multiplar av 50 Hz.</small></span></label>
+    <div class="box" id="band">–</div>
+    <p class="note">Ändringar gäller nästa analys. Välj ljudfilen igen för att räkna om.</p>
+  </form>
+</section>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const D={z:7,harm:1,rmin:300,rmax:3300,tol:2,tmin:3,zthr:600,win:2,step:.25,thr:14,hum:false,dipPct:4,dipMin:40,per:68,init:8,maxAtt:10};
+let S={...D};
+try{Object.assign(S,JSON.parse(localStorage.getItem('rpm4Set')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('rpm4Set',JSON.stringify(S))}catch(e){}};
+const zE=()=>Math.max(1,S.z|0)*S.harm;
+const fmt=(n,d=0)=>n.toLocaleString('sv-SE',{minimumFractionDigits:d,maximumFractionDigits:d});
+const sgn=v=>v==null?'–':(v<0?'−':'')+fmt(Math.abs(Math.round(v)));
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim()||'#888';
+
+// flikar
+let page='now';
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{page=b.dataset.p;
+  document.querySelectorAll('nav button').forEach(x=>x.setAttribute('aria-selected',x===b));
+  ['now','ana','set'].forEach(p=>$('p-'+p).hidden=p!==page);if(page==='ana'){drawTL();drawSpec()}});
+
+// inställningar
+const F=['z','rmin','rmax','tol','tmin','zthr','win','step','thr','dipPct','dipMin','per','init','maxAtt'];
+function fill(){F.forEach(k=>$(k).value=S[k]);$('hum').checked=S.hum;$('harm').value=S.harm;info()}
+function info(){const z=zE();$('band').textContent=`Sökband ${fmt(S.rmin*z/60,1)}–${fmt(S.rmax*z/60,1)} Hz. Två toppar kan skiljas åt från ca ${fmt(1.5/S.win*2*60/z,0)} rpm skillnad med fönster ${fmt(S.win,2)} s.`}
+$('frm').addEventListener('input',()=>{
+  F.forEach(k=>{const v=parseFloat(String($(k).value).replace(',','.'));if(isFinite(v)&&v>=0)S[k]=v});
+  if(S.rmax<=S.rmin)S.rmax=S.rmin+100;S.hum=$('hum').checked;S.harm=+$('harm').value;save();info()});
+$('frm').addEventListener('submit',e=>e.preventDefault());
+
+// signalbehandling
+function fft(re,im){
+  const n=re.length;
+  for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j|=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+  for(let len=2;len<=n;len<<=1){const a=-2*Math.PI/len,wr=Math.cos(a),wi=Math.sin(a),h=len>>1;
+    for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let k=0;k<h;k++){const p=i+k,q=p+h,tr=re[q]*cr-im[q]*ci,ti=re[q]*ci+im[q]*cr;
+      re[q]=re[p]-tr;im[q]=im[p]-ti;re[p]+=tr;im[p]+=ti;const nr=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=nr}}}
+}
+function decimate(x,sr){
+  const fmax=S.rmax*zE()/60*1.3,Dn=Math.max(1,Math.floor(sr/(fmax*3)));if(Dn===1)return{y:x,fs:sr};
+  const M=48,fc=.4/Dn,h=new Float64Array(2*M+1);let s=0;
+  for(let k=-M;k<=M;k++){const v=(k===0?2*fc:Math.sin(2*Math.PI*fc*k)/(Math.PI*k))*(.54+.46*Math.cos(Math.PI*k/M));h[k+M]=v;s+=v}
+  for(let k=0;k<h.length;k++)h[k]/=s;
+  const n=Math.floor(x.length/Dn),y=new Float32Array(n);
+  for(let i=0;i<n;i++){const c=i*Dn;let a=0;for(let k=-M;k<=M;k++){const j=c+k;if(j>=0&&j<x.length)a+=x[j]*h[k+M]}y[i]=a}
+  return{y,fs:sr/Dn};
+}
+function spectrum(y,s,W,N){
+  const re=new Float64Array(N),im=new Float64Array(N);
+  for(let i=0;i<W;i++)re[i]=(y[s+i]||0)*(.5-.5*Math.cos(2*Math.PI*i/(W-1)));
+  fft(re,im);const P=new Float32Array(N/2);for(let i=0;i<N/2;i++)P[i]=re[i]*re[i]+im[i]*im[i];return P;
+}
+function peaks(P,df){
+  const z=zE(),lo=Math.max(2,Math.floor(S.rmin*z/60/df)),hi=Math.min(P.length-2,Math.ceil(S.rmax*z/60/df));if(hi<=lo)return[];
+  const ok=i=>{if(!S.hum)return true;const f=i*df,m=Math.round(f/50)*50;return m===0||Math.abs(f-m)>1.5};
+  const band=[];for(let i=lo;i<=hi;i++)band.push(P[i]);band.sort((a,b)=>a-b);const med=band[band.length>>1]||1e-30;
+  const cand=[];for(let i=lo;i<=hi;i++)if(ok(i)&&P[i]>P[i-1]&&P[i]>=P[i+1])cand.push(i);
+  cand.sort((a,b)=>P[b]-P[a]);const out=[];
+  for(const i of cand){if(out.length===2)break;if(out.some(o=>Math.abs(o.i-i)<3))continue;
+    const snr=10*Math.log10(P[i]/med);if(snr<S.thr)break;if(out.length&&out[0].snr-snr>25)break;
+    if(out.length){const j0=Math.min(i,out[0].i),j1=Math.max(i,out[0].i);let mv=Infinity;for(let j=j0;j<=j1;j++)mv=Math.min(mv,P[j]);
+      if(10*Math.log10(P[i]/mv)<6)continue}
+    const a=Math.log(P[i-1]+1e-30),b=Math.log(P[i]+1e-30),c=Math.log(P[i+1]+1e-30),den=a-2*b+c;
+    const d=den<0?Math.max(-.5,Math.min(.5,.5*(a-c)/den)):0,f=(i+d)*df;out.push({i,f,rpm:f*60/z,snr})}
+  return out;
+}
+// spårning: a = närmast mic (starkast vid delning), b = andra
+function tracker(){
+  const st={a:null,b:null,split:false};
+  const f=pk=>{
+    const dist=pk.length===2&&Math.abs(pk[0].rpm-pk[1].rpm)/Math.max(pk[0].rpm,pk[1].rpm)*100>S.tol;
+    if(dist){
+      let [p,q]=pk;
+      if(st.split&&st.a!=null&&st.b!=null){if(Math.abs(p.rpm-st.a)+Math.abs(q.rpm-st.b)>Math.abs(q.rpm-st.a)+Math.abs(p.rpm-st.b))[p,q]=[q,p]}
+      else if(st.split&&(st.a!=null||st.b!=null)){const ref=st.a!=null?st.a:st.b,pa=Math.abs(p.rpm-ref)<Math.abs(q.rpm-ref);if((st.a!=null)!==pa)[p,q]=[q,p]}
+      else if(q.snr>p.snr)[p,q]=[q,p];
+      st.a=st.lasta=p.rpm;st.b=st.lastb=q.rpm;st.split=true;return{a:p,b:q,dev:true};
+    }
+    if(pk.length>=1){
+      const v=pk.length===2?{...pk[0],rpm:(pk[0].rpm+pk[1].rpm)/2}:pk[0];
+      if(st.split&&st.a!=null&&st.b!=null&&Math.abs(st.a-st.b)/Math.max(st.a,st.b)*100>S.tol){
+        const toA=Math.abs(v.rpm-st.a)<=Math.abs(v.rpm-st.b);
+        if(toA){st.b=null;st.a=v.rpm;return{a:v,b:null,dev:true}}st.a=null;st.b=v.rpm;return{a:null,b:v,dev:true};
+      }
+      if(st.split&&(st.a==null)!==(st.b==null)){const keep=st.a!=null?'a':'b',lost=keep==='a'?'b':'a',other=st[keep];
+        const lv=st['last'+lost];
+        if(other!=null&&Math.abs(v.rpm-other)/other*100<=S.tol){if(lv!=null&&lv<other*.85){st[keep]=v.rpm;return keep==='a'?{a:v,b:null,dev:true}:{a:null,b:v,dev:true}}}}
+      st.a=st.b=v.rpm;st.split=false;return{a:v,b:v,dev:false};
+    }
+    return{a:null,b:null,dev:st.split};
+  };
+  f.st=st;return f;
+}
+// långt fönster först; vid avvikelse och bara en topp prövas ett kort fönster (snabba varvtalsändringar)
+function framePeaks(y,s,W,N,df,tr){
+  const pk=peaks(spectrum(y,s,W,N),df);
+  if(pk.length>=2||!tr.st.split)return pk;
+  const W2=Math.max(32,Math.round(W/4));let N2=1;while(N2<W2*2)N2<<=1;
+  const df2=df*N/N2,pk2=peaks(spectrum(y,s+Math.round((W-W2)/2),W2,N2),df2);
+  return pk2.length===2&&pk2[1].snr>=S.thr+6?pk2:pk;
+}
+// tecken: långsam fläkt negativ i avvikelser ≥ tmin; byter tecken bara om starten lyckas (varven blir lika efteråt)
+function signRuns(R){
+  const runs=[];let s=-1;
+  for(let k=0;k<=R.length;k++){const d=k<R.length&&R[k].dev;if(d&&s<0)s=k;
+    if(!d&&s>=0){if(R[k-1].t-R[s].t+S.step>=S.tmin)runs.push({s:s,e:k-1});s=-1}}
+  for(const u of runs){let s0=u.s;const e0=u.e;
+    let ma=0,mb=0,na=0,nb=0;for(let k=s0;k<=e0;k++){if(R[k].a){ma+=R[k].a.rpm;na++}if(R[k].b){mb+=R[k].b.rpm;nb++}}
+    const slow=(na?ma/na:0)<=(nb?mb/nb:0)?'a':'b',fast=slow==='a'?'b':'a';u.slow=slow;
+    // start från stillastående: den långsamma fläkten hördes inte förrän bakåtvarvet byggts upp
+    let fi=s0;while(fi<=e0&&!R[fi][slow])fi++;
+    if(fi<=e0&&R[fi][fast]&&R[fi][slow].rpm<.5*R[fi][fast].rpm){
+      let k=s0-1;const lim=runs.indexOf(u)>0?runs[runs.indexOf(u)-1].e:-1;
+      while(k>lim&&R[k].np===1&&!R[k].dev){R[k].dev=true;R[k][slow]=null;k--}
+      u.s=s0=k+1;u.still=true;
+    }
+    u.merged=e0+1<R.length&&!R[e0+1].dev&&!!R[e0+1].a;
+    let zi=-1,mn=Infinity,f0=-1,l0=-1;
+    for(let k=s0;k<=e0;k++)if(R[k][slow]){if(f0<0)f0=k;l0=k}
+    // gå bakåt från slutet (där varven blev lika) till närmaste minimum
+    const vals=[];let prev=Infinity;
+    for(let k=f0;k>=0&&k<=l0;k++){const v=R[k][slow];vals[k]=v?v.rpm:(prev<S.zthr*1.5?0:Infinity);if(v)prev=v.rpm}
+    const smv=k=>{const w=[];for(let j=Math.max(f0,k-2);j<=Math.min(l0,k+2);j++)if(isFinite(vals[j]))w.push(vals[j]);w.sort((x,y)=>x-y);return w.length?w[w.length>>1]:Infinity};
+    if(f0>=0){let k=l0;while(k-1>=f0&&smv(k-1)<=smv(k)+20)k--;
+      for(let j=Math.max(f0,k-3);j<=Math.min(l0,k+3);j++)if(vals[j]<mn){mn=vals[j];zi=j}}
+    if(mn>=S.zthr||!u.merged)zi=-1;
+    if(zi>=0&&!R[zi][slow]){let e=zi;while(e+1<=e0&&!R[e+1][slow])e++;zi=Math.round((zi+e)/2)}
+    if(zi>=0)R[zi].zero=true;u.zi=zi;
+    for(let k=s0;k<=e0;k++){R[k].conf=true;R[k].slow=slow;const v=R[k][slow];
+      R[k][slow+'s']=v?(zi>=0&&k>zi?1:-1)*v.rpm:null}
+    u.att=attempts(R,u);
+  }
+  for(const r of R){if(r.as===undefined)r.as=r.a?r.a.rpm:null;if(r.bs===undefined)r.bs=r.b?r.b.rpm:null}
+  return runs;
+}
+// startförsök = dippar i bakåtvarvet
+function attempts(R,u){
+  const key=u.slow,end=u.zi>=0?u.zi:u.e,mag=k=>{const v=R[k][key];return v?v.rpm:null};
+  const sm=[];for(let k=u.s;k<=end;k++){const w=[];for(let j=Math.max(u.s,k-2);j<=Math.min(end,k+2);j++){const v=mag(j);if(v!=null)w.push(v)}
+    w.sort((x,y)=>x-y);sm[k]=w.length?w[w.length>>1]:null}
+  const base=k=>{const w=[];for(let j=k-1;j>=u.s&&R[k].t-R[j].t<=12;j--)if(R[k].t-R[j].t>=1.5&&sm[j]!=null)w.push(sm[j]);
+    if(w.length<4)return null;w.sort((x,y)=>x-y);const md=w[w.length>>1];
+    return (w[w.length-1]-w[0])/md*100<=S.dipPct*1.5?md:null};
+  const ev=[];let cur=null;
+  for(let k=u.s;k<=end;k++){
+    const b=cur?cur.base:base(k),v=sm[k];
+    const low=b!=null&&(v==null||(b-v>=S.dipMin&&(b-v)/b*100>=S.dipPct));
+    if(low){if(!cur){let j=k;while(j-1>u.s&&sm[j-1]!=null&&sm[j]!=null&&sm[j-1]>sm[j]&&R[k].t-R[j-1].t<4)j--;cur={k,t:R[j].t,base:b,min:v==null?0:v}}else cur.min=Math.min(cur.min,v==null?0:v)}
+    else if(cur){cur.end=R[k].t;ev.push(cur);cur=null}
+  }
+  if(cur){cur.end=R[end].t;cur.open=true;ev.push(cur)}
+  const out=[];for(const e of ev){const l=out[out.length-1];if(l&&e.t-l.end<6){l.min=Math.min(l.min,e.min);l.end=e.end;l.open=e.open}else out.push(e)}
+  // numrering med periodtiden
+  // försök 1 sker innan någon bakåtrotation finns och syns inte som dipp
+  let n0=u.still?R[u.s].t:out.length?Math.max(0,out[0].t-S.per):null;const att=[];
+  if(n0!=null)att.push({nr:1,t:n0,rpm:0,depth:null,res:'fail',still:true});
+  for(const e of out){
+    const nr=1+Math.round((e.t-n0)/S.per);
+    if(nr<2||nr>S.maxAtt)continue;
+    att.push({nr,t:e.t,rpm:-e.base,depth:e.base-e.min,res:'fail'});
+  }
+  if(u.zi>=0){
+    const tz=R[u.zi].t,l=att[att.length-1];
+    if(l&&!l.still&&tz-l.t<S.per*.6)l.res='ok';
+    else att.push({nr:n0==null?null:1+Math.round((tz-S.init-n0)/S.per),t:Math.max(R[u.s].t,tz-S.init),rpm:null,depth:null,res:'ok'});
+  }
+  // förväntade försök som inte syntes
+  if(n0!=null){const seen=new Set(att.map(x=>x.nr)),last=att.length?Math.max(...att.map(x=>x.nr||0)):1;
+    const lim=u.zi>=0?last:S.maxAtt;
+    for(let n=2;n<=lim;n++)if(!seen.has(n)){const t=n0+(n-1)*S.per;if(t<=R[u.e].t)att.push({nr:n,t,rpm:null,depth:null,res:'hidden'})}}
+  att.sort((x,y)=>x.t-y.t);
+  for(const x of att)if(x.rpm==null&&x.res!=='ok'){let best=null,bd=1e9;R.forEach(r=>{const d=Math.abs(r.t-x.t);if(d<bd&&r[key+'s']!=null){bd=d;best=r}});if(best)x.rpm=best[key+'s']}
+  const tEnd=R[R.length-1].t;
+  u.gaveUp=u.zi<0&&n0!=null&&tEnd>=n0+(S.maxAtt-1)*S.per+S.init+20;
+  u.n0=n0;return att;
+}
+
+// analys av fil
+let R=[],runs=[],sel=-1,dur=0;
+async function decodeFile(f){
+  const ab=await f.arrayBuffer(),ac=new (window.AudioContext||window.webkitAudioContext)();
+  const au=await new Promise((ok,no)=>{const p=ac.decodeAudioData(ab,ok,no);if(p&&p.then)p.then(ok,no)});
+  const L=au.length,x=new Float32Array(L);
+  for(let c=0;c<au.numberOfChannels;c++){const d=au.getChannelData(c);for(let i=0;i<L;i++)x[i]+=d[i]/au.numberOfChannels}
+  if(ac.close)ac.close();return{x,sr:au.sampleRate};
+}
+async function analyse(x,sr,prog){
+  const {y,fs}=decimate(x,sr),W=Math.max(64,Math.round(S.win*fs));let N=1;while(N<W*2)N<<=1;
+  const hop=Math.max(1,Math.round(S.step*fs)),df=fs/N,tr=tracker(),out=[];
+  const nF=Math.max(1,Math.floor((y.length-W)/hop)+1);
+  for(let k=0,s=0;k<nF;k++,s+=hop){const P=spectrum(y,s,W,N),pk=framePeaks(y,s,W,N,df,tr),r=tr(pk);r.np=pk.length;r.t=(s+W/2)/fs;r.P=P;r.df=df;out.push(r);
+    if(prog&&k%20===19){prog(k/nF);await new Promise(r=>setTimeout(r,0))}}
+  return out;
+}
+$('f2').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;const m=t=>$('aMsg').textContent=t;m('Läser '+f.name+' …');
+  try{
+    const {x,sr}=await decodeFile(f);dur=x.length/sr;
+    if(dur<S.win+.5){m('För kort inspelning.');return}
+    R=await analyse(x,sr,p=>m(`Analyserar … ${Math.round(p*100)} %`));runs=signRuns(R);
+    summary();pick(runs.length?runs[0].s:Math.floor(R.length/2));
+    m(`${fmt(dur,1)} s analyserat. Tryck eller dra i kurvan för att läsa av.`);
+  }catch(err){m('Kunde inte läsa ljudfilen. Prova m4a, mp3 eller wav.')}
+  e.target.value='';
+};
+function summary(){
+  const el=$('sum');let h='';
+  if(!runs.length)h=`<p>${R.some(r=>r.dev)?`Kortvariga avvikelser, men ingen som håller i ${fmt(S.tmin,1)} s.`:'Ingen avvikelse – fläktarna går lika fort hela inspelningen.'}</p>`;
+  runs.forEach((u,n)=>{
+    const name=u.slow==='a'?'fläkten nära mic (röd)':'andra fläkten (blå)',ok=u.att.find(x=>x.res==='ok');
+    const fails=u.att.filter(x=>x.res==='fail').length;
+    let res=ok?`Lyckad start vid försök ${ok.nr??'?'}.`:u.gaveUp?`<b>Gav upp efter ${S.maxAtt} försök.</b>`:
+      u.n0==null?'Inga startförsök syns (inga dippar).':`Ingen lyckad start i inspelningen – den slutar innan alla ${S.maxAtt} försök hunnit göras.`;
+    h+=`<p><b>Händelse ${n+1}</b>, ${fmt(R[u.s].t,1)}–${fmt(R[u.e].t,1)} s: ${name} baklänges. ${fails} misslyckade försök sedda. ${res}</p>`;
+    if(u.att.length)h+=`<table><thead><tr><th>Försök</th><th>Tid</th><th>Bakåtvarv vid start</th><th>Dipp</th><th>Utfall</th></tr></thead><tbody>`+
+      u.att.map(x=>`<tr data-t="${x.t}"><td>${x.nr??'–'}</td><td>${fmt(x.t,1)} s</td><td>${x.still?'0 (stilla)':x.rpm==null?'–':sgn(x.rpm)+' rpm'}</td><td>${x.depth==null?'–':fmt(Math.round(x.depth))+' rpm'}</td><td>${x.res==='ok'?'Lyckades':x.res==='fail'?'Misslyckades':'Syns ej'}</td></tr>`).join('')+`</tbody></table>`;
+  });
+  el.innerHTML=h;el.hidden=false;
+  el.querySelectorAll('tr[data-t]').forEach(tr=>tr.onclick=()=>{const t=+tr.dataset.t;let k=0,bd=1e9;R.forEach((r,i)=>{const d=Math.abs(r.t-t);if(d<bd){bd=d;k=i}});pick(k);$('tlw').scrollIntoView({behavior:'smooth',block:'center'})});
+}
+function pick(k){if(!R.length)return;sel=Math.max(0,Math.min(R.length-1,k));const r=R[sel];
+  $('rT').textContent=fmt(r.t,2)+' s';$('rA').textContent=sgn(r.as);$('rB').textContent=sgn(r.bs);drawTL();drawSpec()}
+
+// grafer
+function ctx(cv){const W=cv.clientWidth,H=cv.clientHeight,dpr=window.devicePixelRatio||1;cv.width=W*dpr;cv.height=H*dpr;const g=cv.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);return{g,W,H}}
+const LM=50,RM=8,TM=8,BM=22;
+function drawTL(){
+  const cv=$('tl');if(!cv.clientWidth)return;const {g,W,H}=ctx(cv),ink=css('--ink'),red=css('--red'),blue=css('--blue');
+  const top=Math.ceil(S.rmax/500)*500,X=t=>LM+(t/(dur||10))*(W-LM-RM),Y=v=>TM+(1-(v+top)/(2*top))*(H-TM-BM);
+  g.font='12px Geist,sans-serif';g.fillStyle=ink;
+  const ys=top>2000?1000:500;
+  for(let v=-top;v<=top;v+=ys){g.globalAlpha=v===0?.9:.18;g.fillRect(LM,Y(v)-(v===0?.5:0),W-LM-RM,v===0?2:1);g.globalAlpha=.6;g.fillText((v<0?'−':'')+Math.abs(v),4,Y(v)+4)}
+  const d=dur||10,ts=d>60?10:d>20?5:d>8?2:1;g.globalAlpha=.6;
+  for(let t=0;t<=d;t+=ts){if(W<520&&(t/ts)%2)continue;g.fillText(t+' s',X(t)-6,H-6)}
+  g.globalAlpha=1;
+  if(!R.length){g.globalAlpha=.5;g.fillText('Ingen inspelning ännu',LM+8,24);g.globalAlpha=1;return}
+  g.fillStyle=ink;g.globalAlpha=.08;for(const u of runs)g.fillRect(X(R[u.s].t-S.step/2),TM,X(R[u.e].t+S.step/2)-X(R[u.s].t-S.step/2),H-TM-BM);g.globalAlpha=1;
+  g.font='11px Geist,sans-serif';
+  for(const u of runs)for(const x of u.att){const xx=X(x.t);g.fillStyle=ink;g.globalAlpha=x.res==='hidden'?.25:.7;
+    if(x.res==='hidden'){for(let y=TM;y<H-BM;y+=6)g.fillRect(xx,y,1,3)}else g.fillRect(xx,TM,1.5,H-TM-BM);
+    g.globalAlpha=1;g.fillText((x.res==='ok'?'✓':'')+(x.nr??''),xx+3,TM+11)}
+  const line=(key,col,w)=>{g.strokeStyle=col;g.lineWidth=w;g.lineJoin='round';g.beginPath();let on=false;
+    for(const r of R){const v=r[key];if(v==null){on=false;continue}on?g.lineTo(X(r.t),Y(v)):g.moveTo(X(r.t),Y(v));on=true}g.stroke()};
+  line('bs',blue,4);line('as',red,2);
+  if(sel>=0){g.fillStyle=ink;g.globalAlpha=.6;g.fillRect(X(R[sel].t)-.75,TM,1.5,H-TM-BM);g.globalAlpha=1;
+    const r=R[sel];[[r.bs,blue],[r.as,red]].forEach(([v,c])=>{if(v!=null){g.fillStyle=c;g.beginPath();g.arc(X(r.t),Y(v),5,0,7);g.fill()}})}
+}
+function drawSpec(){
+  const cv=$('spec');if(!cv.clientWidth)return;const {g,W,H}=ctx(cv),ink=css('--ink');
+  const z=zE(),fLo=S.rmin*z/60,fHi=S.rmax*z/60,fMax=fHi*1.15,X=f=>f/fMax*W;
+  g.fillStyle=ink;g.globalAlpha=.06;g.fillRect(X(fLo),0,X(fHi)-X(fLo),H);g.globalAlpha=.5;g.font='12px Geist,sans-serif';
+  const st=fMax>2000?500:fMax>800?100:fMax>300?50:20;
+  for(let f=st;f<fMax;f+=st){if(W<520&&(f/st)%2)continue;g.fillText(f+' Hz',X(f)+3,H-6);g.fillRect(X(f),0,1,H-20)}
+  g.globalAlpha=1;const r=R[sel];if(!r)return;
+  const n=Math.min(r.P.length,Math.ceil(fMax/r.df));let mx=-1e9;const db=new Float32Array(n);
+  for(let i=1;i<n;i++){db[i]=10*Math.log10(r.P[i]+1e-30);if(db[i]>mx)mx=db[i]}
+  g.strokeStyle=ink;g.lineWidth=1.2;g.beginPath();
+  for(let i=1;i<n;i++){const y=(H-24)*(1-(Math.max(mx-60,db[i])-mx+60)/60)+4;i===1?g.moveTo(X(i*r.df),y):g.lineTo(X(i*r.df),y)}g.stroke();
+  if(r.b){g.fillStyle=css('--blue');g.fillRect(X(r.b.f)-2,0,4,H-20)}
+  if(r.a){g.fillStyle=css('--red');g.fillRect(X(r.a.f)-1,0,2,H-20)}
+}
+new ResizeObserver(()=>{drawTL();drawSpec()}).observe($('tlw'));
+const tlT=e=>{if(!R.length)return;const b=$('tl').getBoundingClientRect(),t=(e.clientX-b.left-LM)/(b.width-LM-RM)*dur;
+  let k=0,best=1e9;R.forEach((r,i)=>{const d=Math.abs(r.t-t);if(d<best){best=d;k=i}});pick(k)};
+$('tl').addEventListener('pointerdown',e=>{$('tl').setPointerCapture(e.pointerId);tlT(e)});
+$('tl').addEventListener('pointermove',e=>{if(e.buttons)tlT(e)});
+
+// aktuellt
+function showNow(r,devFor,note){
+  const st=$('nStat');st.className='stat';
+  const slow=r.dev&&r.a&&r.b?(r.a.rpm<r.b.rpm?'a':'b'):r.dev?(r.a?'b':'a'):null;
+  const conf=r.dev&&devFor>=S.tmin;
+  const val=k=>{const v=r[k];if(!v)return null;return conf&&k===slow?-v.rpm:v.rpm};
+  const put=(id,v)=>{$(id).firstChild.nodeValue=v==null?(conf?'≈ 0':'–'):sgn(v)};
+  put('nNear',val('a'));put('nFar',val('b'));
+  if(!r.a&&!r.b){st.textContent='Ingen topp'}
+  else if(conf){st.className='stat bad';st.textContent=(slow==='a'?'Fläkten nära mic':'Andra fläkten')+' baklänges'}
+  else if(r.dev){st.textContent=`Avvikelse – bekräftas efter ${fmt(S.tmin,1)} s`}
+  else{st.className='stat ok';st.textContent='Lika varv'}
+  if(note)$('nMsg').textContent=note;
+}
+let ac=null,proc=null,stream=null,timer=null;
+$('live').onclick=async()=>{
+  if(timer){clearInterval(timer);timer=null;proc&&proc.disconnect();stream&&stream.getTracks().forEach(t=>t.stop());$('live').textContent='Starta live';$('nMsg').textContent='Live stoppad.';return}
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
+  catch(e){$('nMsg').textContent='Mikrofonen är blockerad i den här vyn. Använd ”Spela in kort klipp”.';return}
+  ac=ac||new (window.AudioContext||window.webkitAudioContext)();await ac.resume();
+  const sr=ac.sampleRate,len=Math.round(sr*S.win),ring=new Float32Array(len);let w=0,filled=0;
+  proc=ac.createScriptProcessor(4096,1,1);const mute=ac.createGain();mute.gain.value=0;
+  proc.onaudioprocess=ev=>{const d=ev.inputBuffer.getChannelData(0);for(let i=0;i<d.length;i++){ring[w]=d[i];w=(w+1)%len}filled+=d.length};
+  ac.createMediaStreamSource(stream).connect(proc);proc.connect(mute);mute.connect(ac.destination);
+  const tr=tracker();let devSince=null;$('live').textContent='Stoppa live';$('nMsg').textContent='Lyssnar …';
+  timer=setInterval(()=>{
+    if(filled<len)return;const x=new Float32Array(len);for(let i=0;i<len;i++)x[i]=ring[(w+i)%len];
+    const {y,fs}=decimate(x,sr),W=y.length;let N=1;while(N<W*2)N<<=1;
+    const r=tr(framePeaks(y,0,W,N,fs/N,tr)),now=performance.now()/1000;
+    if(r.dev){if(devSince==null)devSince=now}else devSince=null;
+    showNow(r,devSince==null?0:now-devSince+S.win);
+  },Math.max(100,S.step*1000));
+};
+$('f1').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;$('nMsg').textContent='Läser '+f.name+' …';
+  try{const {x,sr}=await decodeFile(f),d=x.length/sr;
+    if(d<S.win+.2){$('nMsg').textContent='För kort klipp.';return}
+    const Rr=await analyse(x,sr);let k=Rr.length-1,devFor=0;
+    for(let i=k;i>=0&&Rr[i].dev;i--)devFor=Rr[k].t-Rr[i].t+S.step;
+    showNow(Rr[k],devFor+(Rr[k].dev?S.win:0),`Klipp på ${fmt(d,1)} s – visar varvtalen i slutet av klippet.`);
+  }catch(err){$('nMsg').textContent='Kunde inte läsa ljudfilen.'}
+  e.target.value='';
+};
+fill();drawTL();drawSpec();
+}
+</script>
+</body>
+</html>
